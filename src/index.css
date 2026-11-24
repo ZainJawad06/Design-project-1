@@ -1,0 +1,93 @@
+@import "tailwindcss";
+
+:root {
+  --ink: #111111;
+  --charcoal: #333333;
+  --slate: #777777;
+  --stone: #BEB8AD;
+  --linen: #E6E1D7;
+  --cream: #F6F4EE;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--cream);
+    color: var(--ink);
+    font-family: 'Zen Kaku Gothic New', 'Inter', sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+  }
+}
+
+.font-display {
+  font-family: 'Zen Kaku Gothic New', 'Inter', sans-serif;
+}
+
+.font-body {
+  font-family: 'Inter', 'Zen Kaku Gothic New', sans-serif;
+}
+
+.font-mono-label {
+  font-family: 'Space Mono', 'DM Mono', monospace;
+}
+
+.font-dm-mono {
+  font-family: 'DM Mono', 'Space Mono', monospace;
+}
+
+.font-hand {
+  font-family: 'Patrick Hand', cursive;
+}
+
+.font-pixel {
+  font-family: 'Pixelify Sans', monospace;
+}
+
+/* Pure 1px grid backdrop matching the concept board */
+.bg-bauhaus-grid {
+  background-color: var(--cream);
+  background-image:
+    linear-gradient(to right, var(--linen) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--linen) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+/* Lined paper surface for polaroid notes and task sheets */
+.bg-lined-paper {
+  background-color: var(--cream);
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent,
+    transparent 27px,
+    var(--linen) 27px,
+    var(--linen) 28px
+  );
+  line-height: 28px;
+}
+
+/* Single soft device-frame shadow allowed by spec */
+.device-frame-shadow {
+  box-shadow: 0 24px 56px -14px rgba(17, 17, 17, 0.16), 0 4px 16px -4px rgba(17, 17, 17, 0.08);
+}
+
+/* Notched top task tab geometry */
+.notched-tab {
+  clip-path: polygon(8px 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%, 0 8px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

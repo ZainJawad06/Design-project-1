@@ -1,0 +1,154 @@
+{
+  "entities": {
+    "Task": {
+      "title": "Task",
+      "description": "A user-owned to-do task with priority, category, due date, and reminder.",
+      "type": "object",
+      "properties": {
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["low", "med", "high"]
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "due_at": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "remind_at": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "reminded_at": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "completed": {
+          "type": "boolean"
+        },
+        "completed_at": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["user_id", "title", "priority", "completed", "created_at", "updated_at"]
+    },
+    "Note": {
+      "title": "Note",
+      "description": "A user-owned Polaroid note with tape color and optional task link.",
+      "type": "object",
+      "properties": {
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "task_id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 10000
+        },
+        "tape_color": {
+          "type": "string",
+          "enum": ["linen", "stone", "slate", "charcoal", "ink"]
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["user_id", "title", "body", "tape_color", "created_at", "updated_at"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "An in-app reminder, overdue, or info notification scoped to a user.",
+      "type": "object",
+      "properties": {
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "task_id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["reminder", "overdue", "info", "sync"]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["user_id", "type", "message", "read", "created_at"]
+    }
+  },
+  "firestore": {
+    "/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/Task" },
+      "description": "User-owned tasks collection."
+    },
+    "/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/Note" },
+      "description": "User-owned Polaroid notes collection."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "User-owned in-app notifications collection."
+    }
+  }
+}

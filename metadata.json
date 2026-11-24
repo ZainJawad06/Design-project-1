@@ -1,0 +1,8 @@
+{
+  "name": "Kanso Board",
+  "description": "Minimal Japanese Bauhaus concept-board to-do and autosaved notes app powered by Firebase.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
