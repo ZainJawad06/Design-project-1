@@ -29,6 +29,9 @@ import {
 import type {
   AppNotification,
   AuthUser,
+  FocusSession,
+  Habit,
+  HabitPatch,
   Note,
   NotePatch,
   NotificationType,
@@ -66,6 +69,14 @@ function toIsoString(val: unknown): string {
   return new Date().toISOString();
 }
 
+function sanitizeCompletedDates(dates: unknown): string[] {
+  if (!Array.isArray(dates)) return [];
+  const valid = dates
+    .filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d))
+    .slice(-366);
+  return Array.from(new Set(valid)).sort();
+}
+
 function mapTaskDoc(snap: QueryDocumentSnapshot<DocumentData>): Task {
   const data = snap.data({ serverTimestamps: 'estimate' });
   return {
@@ -96,6 +107,43 @@ function mapNoteDoc(snap: QueryDocumentSnapshot<DocumentData>): Note {
     tape_color: (data.tape_color as TapeColor) ?? 'stone',
     created_at: toIsoString(data.created_at),
     updated_at: toIsoString(data.updated_at),
+  };
+}
+
+function mapHabitDoc(snap: QueryDocumentSnapshot<DocumentData>): Habit {
+  const data = snap.data({ serverTimestamps: 'estimate' });
+  const rawTarget = Number(data.target_per_week ?? 5);
+  const target = Number.isFinite(rawTarget)
+    ? Math.min(7, Math.max(1, Math.round(rawTarget)))
+    : 5;
+  return {
+    id: snap.id,
+    user_id: String(data.user_id ?? ''),
+    title: String(data.title ?? ''),
+    category: typeof data.category === 'string' ? data.category : null,
+    target_per_week: target,
+    completed_dates: sanitizeCompletedDates(data.completed_dates),
+    created_at: toIsoString(data.created_at),
+    updated_at: toIsoString(data.updated_at),
+  };
+}
+
+function mapFocusSessionDoc(
+  snap: QueryDocumentSnapshot<DocumentData>
+): FocusSession {
+  const data = snap.data({ serverTimestamps: 'estimate' });
+  const rawMinutes = Number(data.minutes ?? 25);
+  const minutes = Number.isFinite(rawMinutes)
+    ? Math.min(240, Math.max(1, Math.round(rawMinutes)))
+    : 25;
+  return {
+    id: snap.id,
+    user_id: String(data.user_id ?? ''),
+    task_id: typeof data.task_id === 'string' ? data.task_id : null,
+    label: String(data.label ?? 'Focus'),
+    minutes,
+    date: typeof data.date === 'string' ? data.date : new Date().toISOString().slice(0, 10),
+    created_at: toIsoString(data.created_at),
   };
 }
 
@@ -364,6 +412,168 @@ export async function removeNote(id: string): Promise<void> {
   }
 }
 
+// Habits
+export async function fetchHabits(): Promise<Habit[]> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) return [];
+  const path = 'habits';
+  try {
+    const q = query(collection(db, path), where('user_id', '==', uid));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map(mapHabitDoc)
+      .sort(
+        (a, b) =>
+          new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+      );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function insertHabit(habit: Habit): Promise<Habit> {
+  const path = `habits/${habit.id}`;
+  const title = clampString(habit.title, 120);
+  if (!title) {
+    throw new Error('Habit title is required.');
+  }
+  const target = Math.min(7, Math.max(1, Math.round(habit.target_per_week)));
+  const completedDates = sanitizeCompletedDates(habit.completed_dates);
+  const payload = {
+    user_id: habit.user_id,
+    title,
+    category: clampNullableString(habit.category, 64),
+    target_per_week: target,
+    completed_dates: completedDates,
+    created_at: serverTimestamp(),
+    updated_at: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'habits', habit.id), payload);
+    return {
+      ...habit,
+      title: payload.title,
+      category: payload.category,
+      target_per_week: payload.target_per_week,
+      completed_dates: payload.completed_dates,
+      updated_at: new Date().toISOString(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function patchHabit(
+  id: string,
+  patch: HabitPatch,
+  currentHabit?: Habit
+): Promise<Habit> {
+  const path = `habits/${id}`;
+  const sanitizedPatch: Record<string, unknown> = {
+    updated_at: serverTimestamp(),
+  };
+
+  if (patch.title !== undefined) {
+    const title = clampString(patch.title, 120);
+    if (!title) throw new Error('Habit title is required.');
+    sanitizedPatch.title = title;
+  }
+  if (patch.category !== undefined) {
+    sanitizedPatch.category = clampNullableString(patch.category, 64);
+  }
+  if (patch.target_per_week !== undefined) {
+    sanitizedPatch.target_per_week = Math.min(
+      7,
+      Math.max(1, Math.round(patch.target_per_week))
+    );
+  }
+  if (patch.completed_dates !== undefined) {
+    sanitizedPatch.completed_dates = sanitizeCompletedDates(patch.completed_dates);
+  }
+
+  try {
+    await updateDoc(doc(db, 'habits', id), sanitizedPatch);
+    return {
+      ...(currentHabit as Habit),
+      ...patch,
+      updated_at: new Date().toISOString(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function removeHabit(id: string): Promise<void> {
+  const path = `habits/${id}`;
+  try {
+    await deleteDoc(doc(db, 'habits', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// Focus Sessions
+export async function fetchFocusSessions(): Promise<FocusSession[]> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) return [];
+  const path = 'focus_sessions';
+  try {
+    const q = query(collection(db, path), where('user_id', '==', uid));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map(mapFocusSessionDoc)
+      .sort(
+        (a, b) =>
+          new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+      );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function insertFocusSession(
+  session: FocusSession
+): Promise<FocusSession> {
+  const path = `focus_sessions/${session.id}`;
+  const label = clampString(session.label, 120) || 'Focus';
+  const minutes = Math.min(240, Math.max(1, Math.round(session.minutes)));
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(session.date)
+    ? session.date
+    : new Date().toISOString().slice(0, 10);
+
+  const payload = {
+    user_id: session.user_id,
+    task_id: clampNullableString(session.task_id, 128),
+    label,
+    minutes,
+    date,
+    created_at: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'focus_sessions', session.id), payload);
+    return {
+      ...session,
+      label: payload.label,
+      minutes: payload.minutes,
+      date: payload.date,
+      task_id: payload.task_id,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function removeFocusSession(id: string): Promise<void> {
+  const path = `focus_sessions/${id}`;
+  try {
+    await deleteDoc(doc(db, 'focus_sessions', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 // Notifications
 export async function fetchNotifications(): Promise<AppNotification[]> {
   const uid = auth.currentUser?.uid;
@@ -453,6 +663,8 @@ export function subscribeBoardRealtime(
   handlers: {
     onTask: (change: RealtimeChange<Task>) => void;
     onNote: (change: RealtimeChange<Note>) => void;
+    onHabit: (change: RealtimeChange<Habit>) => void;
+    onFocusSession: (change: RealtimeChange<FocusSession>) => void;
     onNotification: (change: RealtimeChange<AppNotification>) => void;
   }
 ): () => void {
@@ -504,6 +716,54 @@ export function subscribeBoardRealtime(
     }
   );
 
+  const unsubHabits = onSnapshot(
+    query(collection(db, 'habits'), where('user_id', '==', userId)),
+    (snapshot) => {
+      for (const change of snapshot.docChanges()) {
+        if (change.type === 'removed') {
+          handlers.onHabit({
+            eventType: 'DELETE',
+            newRecord: null,
+            oldId: change.doc.id,
+          });
+        } else {
+          handlers.onHabit({
+            eventType: change.type === 'added' ? 'INSERT' : 'UPDATE',
+            newRecord: mapHabitDoc(change.doc),
+            oldId: null,
+          });
+        }
+      }
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'habits');
+    }
+  );
+
+  const unsubFocus = onSnapshot(
+    query(collection(db, 'focus_sessions'), where('user_id', '==', userId)),
+    (snapshot) => {
+      for (const change of snapshot.docChanges()) {
+        if (change.type === 'removed') {
+          handlers.onFocusSession({
+            eventType: 'DELETE',
+            newRecord: null,
+            oldId: change.doc.id,
+          });
+        } else {
+          handlers.onFocusSession({
+            eventType: change.type === 'added' ? 'INSERT' : 'UPDATE',
+            newRecord: mapFocusSessionDoc(change.doc),
+            oldId: null,
+          });
+        }
+      }
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'focus_sessions');
+    }
+  );
+
   const unsubNotifications = onSnapshot(
     query(collection(db, 'notifications'), where('user_id', '==', userId)),
     (snapshot) => {
@@ -531,6 +791,8 @@ export function subscribeBoardRealtime(
   return () => {
     unsubTasks();
     unsubNotes();
+    unsubHabits();
+    unsubFocus();
     unsubNotifications();
   };
 }

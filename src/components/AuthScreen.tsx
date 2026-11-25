@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { motion } from 'motion/react';
 import { signInWithGoogle } from '../lib/api';
 import { useStore } from '../store/useStore';
+import { CatCompanion } from './CatCompanion';
 import {
   CatJumpIcon,
   CatRestIcon,
@@ -64,8 +65,9 @@ export function AuthScreen() {
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-          className="mt-8 rounded-[26px] border-2 border-[#111111] bg-[#F6F4EE] p-4 sm:p-8 device-frame-shadow"
+          className="relative mt-11 rounded-[26px] border-2 border-[#111111] bg-[#F6F4EE] p-4 sm:p-8 device-frame-shadow"
         >
+          <CatCompanion />
           <div className="bg-bauhaus-grid grid gap-8 border border-[#BEB8AD] p-5 sm:p-8 lg:grid-cols-12">
             <div className="flex flex-col justify-between lg:col-span-6">
               <div>

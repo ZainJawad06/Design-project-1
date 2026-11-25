@@ -8,6 +8,7 @@ interface TaskFormModalProps {
   onClose: () => void;
   onSubmit: (input: TaskInput) => Promise<void>;
   initialCategories: string[];
+  defaultDueDate?: string | null;
 }
 
 export function TaskFormModal({
@@ -15,6 +16,7 @@ export function TaskFormModal({
   onClose,
   onSubmit,
   initialCategories,
+  defaultDueDate = null,
 }: TaskFormModalProps) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -24,6 +26,14 @@ export function TaskFormModal({
   const [remindLocal, setRemindLocal] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (open && defaultDueDate) {
+      setDueLocal(`${defaultDueDate}T09:00`);
+    } else if (!open) {
+      setDueLocal('');
+    }
+  }, [open, defaultDueDate]);
 
   useEffect(() => {
     if (!open) return;

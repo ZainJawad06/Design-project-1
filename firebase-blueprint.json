@@ -135,6 +135,80 @@
         }
       },
       "required": ["user_id", "type", "message", "read", "created_at"]
+    },
+    "Habit": {
+      "title": "Habit",
+      "description": "A user-owned daily routine tracker with weekly goal and completed YYYY-MM-DD check-ins.",
+      "type": "object",
+      "properties": {
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "target_per_week": {
+          "type": "integer"
+        },
+        "completed_dates": {
+          "type": "array"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["user_id", "title", "target_per_week", "completed_dates", "created_at", "updated_at"]
+    },
+    "FocusSession": {
+      "title": "FocusSession",
+      "description": "A logged focus timer session optionally linked to a user task.",
+      "type": "object",
+      "properties": {
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "task_id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "minutes": {
+          "type": "integer"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["user_id", "label", "minutes", "date", "created_at"]
     }
   },
   "firestore": {
@@ -149,6 +223,14 @@
     "/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/Notification" },
       "description": "User-owned in-app notifications collection."
+    },
+    "/habits/{habitId}": {
+      "schema": { "$ref": "#/entities/Habit" },
+      "description": "User-owned daily habit trackers."
+    },
+    "/focus_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/FocusSession" },
+      "description": "User-owned focus timer session logs."
     }
   }
 }

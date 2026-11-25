@@ -3,6 +3,11 @@ import * as api from '../lib/api';
 import type {
   AppNotification,
   AuthUser,
+  FocusSession,
+  FocusSessionInput,
+  Habit,
+  HabitInput,
+  HabitPatch,
   Note,
   NoteInput,
   NotePatch,
@@ -20,6 +25,8 @@ import type {
 interface CachePayload {
   tasks: Record<string, Task>;
   notes: Record<string, Note>;
+  habits: Record<string, Habit>;
+  focusSessions: Record<string, FocusSession>;
   notifications: Record<string, AppNotification>;
 }
 
@@ -33,6 +40,8 @@ interface StoreState {
   authChecked: boolean;
   tasks: Record<string, Task>;
   notes: Record<string, Note>;
+  habits: Record<string, Habit>;
+  focusSessions: Record<string, FocusSession>;
   notifications: Record<string, AppNotification>;
   loading: boolean;
   syncing: boolean;
@@ -76,6 +85,14 @@ interface StoreState {
   saveNoteNow: (id: string, patch?: NotePatch) => Promise<boolean>;
   deleteNote: (id: string) => Promise<void>;
 
+  createHabit: (input: HabitInput) => Promise<Habit | null>;
+  updateHabit: (id: string, patch: HabitPatch) => Promise<boolean>;
+  toggleHabitDate: (id: string, dateKey: string) => Promise<void>;
+  deleteHabit: (id: string) => Promise<void>;
+
+  logFocusSession: (input: FocusSessionInput) => Promise<FocusSession | null>;
+  deleteFocusSession: (id: string) => Promise<void>;
+
   createNotification: (
     type: NotificationType,
     message: string,
@@ -86,6 +103,8 @@ interface StoreState {
 
   applyTaskRealtime: (change: RealtimeChange<Task>) => void;
   applyNoteRealtime: (change: RealtimeChange<Note>) => void;
+  applyHabitRealtime: (change: RealtimeChange<Habit>) => void;
+  applyFocusSessionRealtime: (change: RealtimeChange<FocusSession>) => void;
   applyNotificationRealtime: (change: RealtimeChange<AppNotification>) => void;
 
   flushMutationQueue: () => Promise<void>;
@@ -106,6 +125,8 @@ function readCache(userId: string): CachePayload | null {
     return {
       tasks: parsed.tasks ?? {},
       notes: parsed.notes ?? {},
+      habits: parsed.habits ?? {},
+      focusSessions: parsed.focusSessions ?? {},
       notifications: parsed.notifications ?? {},
     };
   } catch {
@@ -150,12 +171,21 @@ function isNewerOrEqualTimestamp(incomingIso: string, existingIso: string): bool
   return new Date(incomingIso).getTime() > new Date(existingIso).getTime();
 }
 
+function toDateKey(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export const useStore = create<StoreState>((set, get) => {
   const persistCache = () => {
     const s = get();
     scheduleCacheWrite(s.user?.id ?? null, {
       tasks: s.tasks,
       notes: s.notes,
+      habits: s.habits,
+      focusSessions: s.focusSessions,
       notifications: s.notifications,
     });
   };
@@ -171,6 +201,8 @@ export const useStore = create<StoreState>((set, get) => {
     authChecked: false,
     tasks: {},
     notes: {},
+    habits: {},
+    focusSessions: {},
     notifications: {},
     loading: false,
     syncing: false,
@@ -230,6 +262,8 @@ export const useStore = create<StoreState>((set, get) => {
         set({
           tasks: cached.tasks,
           notes: cached.notes,
+          habits: cached.habits,
+          focusSessions: cached.focusSessions,
           notifications: cached.notifications,
           loading: true,
           error: null,
@@ -239,14 +273,16 @@ export const useStore = create<StoreState>((set, get) => {
       }
 
       try {
-        const [tasks, notes, notifications] = await Promise.all([
-          api.fetchTasks(),
-          api.fetchNotes(),
-          api.fetchNotifications(),
-        ]);
+        const [tasks, notes, habits, focusSessions, notifications] =
+          await Promise.all([
+            api.fetchTasks(),
+            api.fetchNotes(),
+            api.fetchHabits(),
+            api.fetchFocusSessions(),
+            api.fetchNotifications(),
+          ]);
 
         set((s) => {
-          // Preserve tasks currently awaiting 5s undo deletion
           const taskMap = toRecordMap(tasks);
           for (const pendingId of Object.keys(s.pendingDeletes)) {
             delete taskMap[pendingId];
@@ -254,6 +290,8 @@ export const useStore = create<StoreState>((set, get) => {
           return {
             tasks: taskMap,
             notes: toRecordMap(notes),
+            habits: toRecordMap(habits),
+            focusSessions: toRecordMap(focusSessions),
             notifications: toRecordMap(notifications),
             loading: false,
             error: null,
@@ -282,6 +320,8 @@ export const useStore = create<StoreState>((set, get) => {
         user: null,
         tasks: {},
         notes: {},
+        habits: {},
+        focusSessions: {},
         notifications: {},
         loading: false,
         syncing: false,
@@ -354,7 +394,6 @@ export const useStore = create<StoreState>((set, get) => {
           get().addToast('info', 'Offline — task queued to sync');
           return optimisticTask;
         }
-        // Roll back snapshot on online server/validation error
         set((s) => {
           const nextInFlight = { ...s.inFlightTaskIds };
           delete nextInFlight[id];
@@ -399,7 +438,6 @@ export const useStore = create<StoreState>((set, get) => {
           const nextInFlight = { ...s.inFlightTaskIds };
           nextInFlight[id] = Math.max(0, (nextInFlight[id] ?? 1) - 1);
           if (nextInFlight[id] === 0) delete nextInFlight[id];
-          // Only overwrite if no pending delete
           if (s.pendingDeletes[id]) {
             return { syncing: false, inFlightTaskIds: nextInFlight };
           }
@@ -526,7 +564,6 @@ export const useStore = create<StoreState>((set, get) => {
           set({ isOnline: false, syncing: false });
           return;
         }
-        // Roll back task on server error
         set((s) => ({
           tasks: { ...s.tasks, [id]: entry.task },
           syncing: false,
@@ -576,7 +613,6 @@ export const useStore = create<StoreState>((set, get) => {
           const nextInFlight = { ...s.inFlightNoteIds };
           nextInFlight[id] = Math.max(0, (nextInFlight[id] ?? 1) - 1);
           if (nextInFlight[id] === 0) delete nextInFlight[id];
-          // Preserve any user typing that occurred while insert was in flight
           const currentDraft = s.notes[id];
           const merged: Note = currentDraft
             ? {
@@ -672,7 +708,6 @@ export const useStore = create<StoreState>((set, get) => {
           if (nextInFlight[id] === 0) delete nextInFlight[id];
 
           const latestInMemory = s.notes[id];
-          // Keep newer local edits if user kept typing while request was in flight
           const hasNewerLocalTyping =
             latestInMemory &&
             (latestInMemory.title !== patch.title ||
@@ -705,7 +740,6 @@ export const useStore = create<StoreState>((set, get) => {
         if (api.isNetworkError(err)) {
           set({ isOnline: false });
         }
-        // Never lose text: keep draft in state and mark failed for retry
         set((s) => {
           const nextInFlight = { ...s.inFlightNoteIds };
           delete nextInFlight[id];
@@ -759,6 +793,233 @@ export const useStore = create<StoreState>((set, get) => {
         set({ notes: prevNotes, syncing: false });
         persistCache();
         get().addToast('error', 'Could not delete note', { detail: getErrorMessage(err) });
+      }
+    },
+
+    createHabit: async (input) => {
+      const user = get().user;
+      if (!user) return null;
+
+      const id = crypto.randomUUID();
+      const nowIso = new Date().toISOString();
+      const optimisticHabit: Habit = {
+        id,
+        user_id: user.id,
+        title: input.title.trim().slice(0, 120),
+        category: input.category?.trim() ? input.category.trim().slice(0, 64) : null,
+        target_per_week: Math.min(7, Math.max(1, Math.round(input.target_per_week ?? 5))),
+        completed_dates: [],
+        created_at: nowIso,
+        updated_at: EPOCH_ISO,
+      };
+
+      const prevHabits = get().habits;
+      set((s) => ({
+        habits: { ...s.habits, [id]: optimisticHabit },
+        syncing: true,
+      }));
+      persistCache();
+
+      if (!get().isOnline) {
+        enqueueMutation({ id: crypto.randomUUID(), entity: 'habit', action: 'insert', record: optimisticHabit });
+        set({ syncing: false });
+        get().addToast('info', 'Habit saved offline — will sync');
+        return optimisticHabit;
+      }
+
+      try {
+        const saved = await api.insertHabit(optimisticHabit);
+        set((s) => ({
+          habits: { ...s.habits, [id]: saved },
+          syncing: false,
+        }));
+        persistCache();
+        get().addToast('success', 'Tracker habit added', { detail: saved.title });
+        return saved;
+      } catch (err) {
+        if (api.isNetworkError(err)) {
+          enqueueMutation({ id: crypto.randomUUID(), entity: 'habit', action: 'insert', record: optimisticHabit });
+          set({ isOnline: false, syncing: false });
+          return optimisticHabit;
+        }
+        set({ habits: prevHabits, syncing: false });
+        persistCache();
+        get().addToast('error', 'Could not create habit', { detail: getErrorMessage(err) });
+        return null;
+      }
+    },
+
+    updateHabit: async (id, patch) => {
+      const current = get().habits[id];
+      if (!current) return false;
+      const prevHabits = get().habits;
+
+      set((s) => ({
+        habits: { ...s.habits, [id]: { ...current, ...patch } },
+        syncing: true,
+      }));
+      persistCache();
+
+      if (!get().isOnline) {
+        enqueueMutation({ id: crypto.randomUUID(), entity: 'habit', action: 'update', recordId: id, patch });
+        set({ syncing: false });
+        return true;
+      }
+
+      try {
+        const saved = await api.patchHabit(id, patch, current);
+        set((s) => ({
+          habits: { ...s.habits, [id]: saved },
+          syncing: false,
+        }));
+        persistCache();
+        return true;
+      } catch (err) {
+        if (api.isNetworkError(err)) {
+          enqueueMutation({ id: crypto.randomUUID(), entity: 'habit', action: 'update', recordId: id, patch });
+          set({ isOnline: false, syncing: false });
+          return true;
+        }
+        set({ habits: prevHabits, syncing: false });
+        persistCache();
+        get().addToast('error', 'Could not update habit', { detail: getErrorMessage(err) });
+        return false;
+      }
+    },
+
+    toggleHabitDate: async (id, dateKey) => {
+      const current = get().habits[id];
+      if (!current) return;
+      const exists = current.completed_dates.includes(dateKey);
+      const nextDates = exists
+        ? current.completed_dates.filter((d) => d !== dateKey)
+        : [...current.completed_dates, dateKey].slice(-366).sort();
+
+      await get().updateHabit(id, { completed_dates: nextDates });
+    },
+
+    deleteHabit: async (id) => {
+      const current = get().habits[id];
+      if (!current) return;
+      const prevHabits = get().habits;
+
+      set((s) => {
+        const next = { ...s.habits };
+        delete next[id];
+        return { habits: next, syncing: true };
+      });
+      persistCache();
+
+      if (!get().isOnline) {
+        enqueueMutation({ id: crypto.randomUUID(), entity: 'habit', action: 'delete', recordId: id });
+        set({ syncing: false });
+        return;
+      }
+
+      try {
+        await api.removeHabit(id);
+        set({ syncing: false });
+        get().addToast('info', 'Habit removed', { detail: current.title });
+      } catch (err) {
+        if (api.isNetworkError(err)) {
+          enqueueMutation({ id: crypto.randomUUID(), entity: 'habit', action: 'delete', recordId: id });
+          set({ isOnline: false, syncing: false });
+          return;
+        }
+        set({ habits: prevHabits, syncing: false });
+        persistCache();
+        get().addToast('error', 'Could not delete habit', { detail: getErrorMessage(err) });
+      }
+    },
+
+    logFocusSession: async (input) => {
+      const user = get().user;
+      if (!user) return null;
+
+      const id = crypto.randomUUID();
+      const nowIso = new Date().toISOString();
+      const session: FocusSession = {
+        id,
+        user_id: user.id,
+        task_id: input.task_id ?? null,
+        label: input.label.trim().slice(0, 120) || 'Focus Session',
+        minutes: Math.min(240, Math.max(1, Math.round(input.minutes))),
+        date: input.date ?? toDateKey(),
+        created_at: nowIso,
+      };
+
+      const prevSessions = get().focusSessions;
+      set((s) => ({
+        focusSessions: { ...s.focusSessions, [id]: session },
+        syncing: true,
+      }));
+      persistCache();
+
+      if (!get().isOnline) {
+        enqueueMutation({ id: crypto.randomUUID(), entity: 'focusSession', action: 'insert', record: session });
+        set({ syncing: false });
+        get().addToast('info', 'Focus session saved offline — will sync');
+        return session;
+      }
+
+      try {
+        const saved = await api.insertFocusSession(session);
+        set((s) => ({
+          focusSessions: { ...s.focusSessions, [id]: saved },
+          syncing: false,
+        }));
+        persistCache();
+        get().addToast('success', `Logged ${saved.minutes}m focus`, {
+          detail: saved.label,
+        });
+        return saved;
+      } catch (err) {
+        if (api.isNetworkError(err)) {
+          enqueueMutation({ id: crypto.randomUUID(), entity: 'focusSession', action: 'insert', record: session });
+          set({ isOnline: false, syncing: false });
+          return session;
+        }
+        set({ focusSessions: prevSessions, syncing: false });
+        persistCache();
+        get().addToast('error', 'Could not save focus session', {
+          detail: getErrorMessage(err),
+        });
+        return null;
+      }
+    },
+
+    deleteFocusSession: async (id) => {
+      const current = get().focusSessions[id];
+      if (!current) return;
+      const prevSessions = get().focusSessions;
+
+      set((s) => {
+        const next = { ...s.focusSessions };
+        delete next[id];
+        return { focusSessions: next, syncing: true };
+      });
+      persistCache();
+
+      if (!get().isOnline) {
+        enqueueMutation({ id: crypto.randomUUID(), entity: 'focusSession', action: 'delete', recordId: id });
+        set({ syncing: false });
+        return;
+      }
+
+      try {
+        await api.removeFocusSession(id);
+        set({ syncing: false });
+      } catch (err) {
+        if (api.isNetworkError(err)) {
+          enqueueMutation({ id: crypto.randomUUID(), entity: 'focusSession', action: 'delete', recordId: id });
+          set({ isOnline: false, syncing: false });
+          return;
+        }
+        set({ focusSessions: prevSessions, syncing: false });
+        persistCache();
+        get().addToast('error', 'Could not delete focus session', {
+          detail: getErrorMessage(err),
+        });
       }
     },
 
@@ -911,12 +1172,64 @@ export const useStore = create<StoreState>((set, get) => {
         if (existing && !isNewerOrEqualTimestamp(incoming.updated_at, existing.updated_at)) {
           return s;
         }
-        // Do not clobber active unsaved local typing
         if (s.noteSaveStatus[incoming.id] === 'saving') {
           return s;
         }
         return {
           notes: { ...s.notes, [incoming.id]: incoming },
+        };
+      });
+      persistCache();
+    },
+
+    applyHabitRealtime: (change) => {
+      if (change.eventType === 'DELETE') {
+        if (!change.oldId) return;
+        set((s) => {
+          if (!s.habits[change.oldId!]) return s;
+          const next = { ...s.habits };
+          delete next[change.oldId!];
+          return { habits: next };
+        });
+        persistCache();
+        return;
+      }
+
+      const incoming = change.newRecord;
+      if (!incoming) return;
+
+      set((s) => {
+        const existing = s.habits[incoming.id];
+        if (existing && !isNewerOrEqualTimestamp(incoming.updated_at, existing.updated_at)) {
+          return s;
+        }
+        return {
+          habits: { ...s.habits, [incoming.id]: incoming },
+        };
+      });
+      persistCache();
+    },
+
+    applyFocusSessionRealtime: (change) => {
+      if (change.eventType === 'DELETE') {
+        if (!change.oldId) return;
+        set((s) => {
+          if (!s.focusSessions[change.oldId!]) return s;
+          const next = { ...s.focusSessions };
+          delete next[change.oldId!];
+          return { focusSessions: next };
+        });
+        persistCache();
+        return;
+      }
+
+      const incoming = change.newRecord;
+      if (!incoming) return;
+
+      set((s) => {
+        if (s.focusSessions[incoming.id]) return s;
+        return {
+          focusSessions: { ...s.focusSessions, [incoming.id]: incoming },
         };
       });
       persistCache();
@@ -985,6 +1298,23 @@ export const useStore = create<StoreState>((set, get) => {
               }));
             } else if (item.action === 'delete') {
               await api.removeNote(item.recordId);
+            }
+          } else if (item.entity === 'habit') {
+            if (item.action === 'insert') {
+              const saved = await api.insertHabit(item.record);
+              set((s) => ({ habits: { ...s.habits, [saved.id]: saved } }));
+            } else if (item.action === 'update') {
+              const saved = await api.patchHabit(item.recordId, item.patch, get().habits[item.recordId]);
+              set((s) => ({ habits: { ...s.habits, [saved.id]: saved } }));
+            } else if (item.action === 'delete') {
+              await api.removeHabit(item.recordId);
+            }
+          } else if (item.entity === 'focusSession') {
+            if (item.action === 'insert') {
+              const saved = await api.insertFocusSession(item.record);
+              set((s) => ({ focusSessions: { ...s.focusSessions, [saved.id]: saved } }));
+            } else if (item.action === 'delete') {
+              await api.removeFocusSession(item.recordId);
             }
           } else if (item.entity === 'notification') {
             if (item.action === 'insert') {

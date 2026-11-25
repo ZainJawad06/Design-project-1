@@ -22,6 +22,8 @@ export default function App() {
   const resetForLogout = useStore((s) => s.resetForLogout);
   const applyTaskRealtime = useStore((s) => s.applyTaskRealtime);
   const applyNoteRealtime = useStore((s) => s.applyNoteRealtime);
+  const applyHabitRealtime = useStore((s) => s.applyHabitRealtime);
+  const applyFocusSessionRealtime = useStore((s) => s.applyFocusSessionRealtime);
   const applyNotificationRealtime = useStore((s) => s.applyNotificationRealtime);
 
   useReminderScheduler();
@@ -80,12 +82,21 @@ export default function App() {
     const unsubscribeRealtime = subscribeBoardRealtime(user.id, {
       onTask: applyTaskRealtime,
       onNote: applyNoteRealtime,
+      onHabit: applyHabitRealtime,
+      onFocusSession: applyFocusSessionRealtime,
       onNotification: applyNotificationRealtime,
     });
     return () => {
       unsubscribeRealtime();
     };
-  }, [user, applyTaskRealtime, applyNoteRealtime, applyNotificationRealtime]);
+  }, [
+    user,
+    applyTaskRealtime,
+    applyNoteRealtime,
+    applyHabitRealtime,
+    applyFocusSessionRealtime,
+    applyNotificationRealtime,
+  ]);
 
   if (!authChecked) {
     return (

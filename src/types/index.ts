@@ -4,6 +4,8 @@ export type TaskFilter = 'all' | 'today' | 'upcoming' | 'overdue' | 'done';
 
 export type TaskSort = 'due' | 'priority';
 
+export type BoardView = 'board' | 'calendar' | 'tracker';
+
 export type TapeColor = 'linen' | 'stone' | 'slate' | 'charcoal' | 'ink';
 
 export type NoteSaveStatus = 'idle' | 'saving' | 'saved' | 'error';
@@ -72,6 +74,47 @@ export interface NotePatch {
   tape_color?: TapeColor;
 }
 
+export interface Habit {
+  id: string;
+  user_id: string;
+  title: string;
+  category: string | null;
+  target_per_week: number;
+  completed_dates: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HabitInput {
+  title: string;
+  category?: string | null;
+  target_per_week?: number;
+}
+
+export interface HabitPatch {
+  title?: string;
+  category?: string | null;
+  target_per_week?: number;
+  completed_dates?: string[];
+}
+
+export interface FocusSession {
+  id: string;
+  user_id: string;
+  task_id: string | null;
+  label: string;
+  minutes: number;
+  date: string;
+  created_at: string;
+}
+
+export interface FocusSessionInput {
+  task_id?: string | null;
+  label: string;
+  minutes: number;
+  date?: string;
+}
+
 export interface AppNotification {
   id: string;
   user_id: string;
@@ -135,6 +178,37 @@ export type QueuedMutation =
   | {
       id: string;
       entity: 'note';
+      action: 'delete';
+      recordId: string;
+    }
+  | {
+      id: string;
+      entity: 'habit';
+      action: 'insert';
+      record: Habit;
+    }
+  | {
+      id: string;
+      entity: 'habit';
+      action: 'update';
+      recordId: string;
+      patch: HabitPatch;
+    }
+  | {
+      id: string;
+      entity: 'habit';
+      action: 'delete';
+      recordId: string;
+    }
+  | {
+      id: string;
+      entity: 'focusSession';
+      action: 'insert';
+      record: FocusSession;
+    }
+  | {
+      id: string;
+      entity: 'focusSession';
       action: 'delete';
       recordId: string;
     }
