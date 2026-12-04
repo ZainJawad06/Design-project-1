@@ -128,6 +128,7 @@ export interface AppNotification {
 export interface AuthUser {
   id: string;
   email: string | null;
+  isLocal?: boolean;
 }
 
 export type ToastKind = 'info' | 'success' | 'error' | 'reminder' | 'undo';

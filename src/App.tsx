@@ -1,25 +1,34 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
-  getSessionUser,
+  ensureWorkspaceUser,
+  isRemoteUser,
+  LOCAL_WORKSPACE_ID,
   subscribeAuthState,
   subscribeBoardRealtime,
 } from './lib/api';
+import {
+  isSupabaseConfigured,
+  subscribeSupabaseConfig,
+} from './lib/supabase';
 import { useStore } from './store/useStore';
 import { useReminderScheduler } from './hooks/useReminderScheduler';
-import { AuthScreen } from './components/AuthScreen';
 import { BoardWorkspace } from './components/BoardWorkspace';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastContainer } from './components/ui/Toast';
 import { CatRunnerIcon } from './components/ui/BauhausIllustrations';
 
 export default function App() {
+  const [supabaseReady, setSupabaseReady] = useState<boolean>(() =>
+    isSupabaseConfigured()
+  );
+
   const user = useStore((s) => s.user);
   const authChecked = useStore((s) => s.authChecked);
   const setUser = useStore((s) => s.setUser);
   const setAuthChecked = useStore((s) => s.setAuthChecked);
   const setOnline = useStore((s) => s.setOnline);
+  const addToast = useStore((s) => s.addToast);
   const hydrateAndFetch = useStore((s) => s.hydrateAndFetch);
-  const resetForLogout = useStore((s) => s.resetForLogout);
   const applyTaskRealtime = useStore((s) => s.applyTaskRealtime);
   const applyNoteRealtime = useStore((s) => s.applyNoteRealtime);
   const applyHabitRealtime = useStore((s) => s.applyHabitRealtime);
@@ -27,6 +36,13 @@ export default function App() {
   const applyNotificationRealtime = useStore((s) => s.applyNotificationRealtime);
 
   useReminderScheduler();
+
+  // Listen for runtime Supabase configuration changes
+  useEffect(() => {
+    return subscribeSupabaseConfig(() => {
+      setSupabaseReady(isSupabaseConfigured());
+    });
+  }, []);
 
   // Online / Offline listeners
   useEffect(() => {
@@ -40,33 +56,36 @@ export default function App() {
     };
   }, [setOnline]);
 
-  // Firebase Auth session bootstrap & subscription
+  // Bootstrap workspace immediately (no login page) using anonymous Supabase session or local storage
   useEffect(() => {
     let mounted = true;
-    void getSessionUser()
-      .then((sessionUser) => {
+    void ensureWorkspaceUser()
+      .then(({ user: workspaceUser, warning }) => {
         if (!mounted) return;
-        setUser(sessionUser);
+        setUser(workspaceUser);
         setAuthChecked(true);
-        if (sessionUser) {
-          void hydrateAndFetch(sessionUser.id);
+        void hydrateAndFetch(workspaceUser.id);
+        if (warning) {
+          addToast('info', 'Running locally until Supabase anonymous auth is enabled', {
+            detail: warning,
+            durationMs: 6500,
+          });
         }
       })
       .catch(() => {
         if (!mounted) return;
-        setUser(null);
+        const fallback = { id: LOCAL_WORKSPACE_ID, email: null, isLocal: true };
+        setUser(fallback);
         setAuthChecked(true);
+        void hydrateAndFetch(fallback.id);
       });
 
     const unsubscribeAuth = subscribeAuthState((nextUser) => {
+      if (!nextUser) return;
       const prevUserId = useStore.getState().user?.id ?? null;
-      const nextUserId = nextUser?.id ?? null;
-
-      if (nextUserId && nextUserId !== prevUserId) {
+      if (nextUser.id !== prevUserId) {
         setUser(nextUser);
-        void hydrateAndFetch(nextUserId);
-      } else if (!nextUserId && prevUserId) {
-        resetForLogout();
+        void hydrateAndFetch(nextUser.id);
       }
     });
 
@@ -74,11 +93,11 @@ export default function App() {
       mounted = false;
       unsubscribeAuth();
     };
-  }, [hydrateAndFetch, resetForLogout, setAuthChecked, setUser]);
+  }, [supabaseReady, addToast, hydrateAndFetch, setAuthChecked, setUser]);
 
-  // Realtime Firestore onSnapshot sync per authenticated user
+  // Realtime Supabase postgres_changes sync when connected with an active session
   useEffect(() => {
-    if (!user) return;
+    if (!isRemoteUser(user) || !user) return;
     const unsubscribeRealtime = subscribeBoardRealtime(user.id, {
       onTask: applyTaskRealtime,
       onNote: applyNoteRealtime,
@@ -111,7 +130,7 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-      {user ? <BoardWorkspace /> : <AuthScreen />}
+      <BoardWorkspace />
       <ToastContainer />
     </ErrorBoundary>
   );

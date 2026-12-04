@@ -1,31 +1,4 @@
-import {
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-} from 'firebase/auth';
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDocs,
-  onSnapshot,
-  query,
-  serverTimestamp,
-  setDoc,
-  Timestamp,
-  updateDoc,
-  where,
-  writeBatch,
-  type DocumentData,
-  type QueryDocumentSnapshot,
-} from 'firebase/firestore';
-import {
-  auth,
-  db,
-  googleAuthProvider,
-  handleFirestoreError,
-  OperationType,
-} from './firebase';
+import { getSupabase, isSupabaseConfigured } from './supabase';
 import type {
   AppNotification,
   AuthUser,
@@ -56,13 +29,6 @@ function clampNullableString(
 }
 
 function toIsoString(val: unknown): string {
-  if (val instanceof Timestamp) {
-    return val.toDate().toISOString();
-  }
-  if (val && typeof val === 'object' && 'toDate' in val) {
-    const fn = (val as { toDate: () => Date }).toDate;
-    return fn().toISOString();
-  }
   if (typeof val === 'string' && val.length > 0) {
     return val;
   }
@@ -72,93 +38,90 @@ function toIsoString(val: unknown): string {
 function sanitizeCompletedDates(dates: unknown): string[] {
   if (!Array.isArray(dates)) return [];
   const valid = dates
-    .filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d))
+    .filter(
+      (d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)
+    )
     .slice(-366);
   return Array.from(new Set(valid)).sort();
 }
 
-function mapTaskDoc(snap: QueryDocumentSnapshot<DocumentData>): Task {
-  const data = snap.data({ serverTimestamps: 'estimate' });
+function mapTaskRow(row: Record<string, unknown>): Task {
   return {
-    id: snap.id,
-    user_id: String(data.user_id ?? ''),
-    title: String(data.title ?? ''),
-    description: typeof data.description === 'string' ? data.description : null,
-    priority: (data.priority as Priority) ?? 'med',
-    category: typeof data.category === 'string' ? data.category : null,
-    due_at: typeof data.due_at === 'string' ? data.due_at : null,
-    remind_at: typeof data.remind_at === 'string' ? data.remind_at : null,
-    reminded_at: typeof data.reminded_at === 'string' ? data.reminded_at : null,
-    completed: Boolean(data.completed),
-    completed_at: typeof data.completed_at === 'string' ? data.completed_at : null,
-    created_at: toIsoString(data.created_at),
-    updated_at: toIsoString(data.updated_at),
+    id: String(row.id),
+    user_id: String(row.user_id ?? ''),
+    title: String(row.title ?? ''),
+    description: typeof row.description === 'string' ? row.description : null,
+    priority: (row.priority as Priority) ?? 'med',
+    category: typeof row.category === 'string' ? row.category : null,
+    due_at: typeof row.due_at === 'string' ? row.due_at : null,
+    remind_at: typeof row.remind_at === 'string' ? row.remind_at : null,
+    reminded_at: typeof row.reminded_at === 'string' ? row.reminded_at : null,
+    completed: Boolean(row.completed),
+    completed_at:
+      typeof row.completed_at === 'string' ? row.completed_at : null,
+    created_at: toIsoString(row.created_at),
+    updated_at: toIsoString(row.updated_at),
   };
 }
 
-function mapNoteDoc(snap: QueryDocumentSnapshot<DocumentData>): Note {
-  const data = snap.data({ serverTimestamps: 'estimate' });
+function mapNoteRow(row: Record<string, unknown>): Note {
   return {
-    id: snap.id,
-    user_id: String(data.user_id ?? ''),
-    task_id: typeof data.task_id === 'string' ? data.task_id : null,
-    title: String(data.title ?? ''),
-    body: String(data.body ?? ''),
-    tape_color: (data.tape_color as TapeColor) ?? 'stone',
-    created_at: toIsoString(data.created_at),
-    updated_at: toIsoString(data.updated_at),
+    id: String(row.id),
+    user_id: String(row.user_id ?? ''),
+    task_id: typeof row.task_id === 'string' ? row.task_id : null,
+    title: String(row.title ?? ''),
+    body: String(row.body ?? ''),
+    tape_color: (row.tape_color as TapeColor) ?? 'stone',
+    created_at: toIsoString(row.created_at),
+    updated_at: toIsoString(row.updated_at),
   };
 }
 
-function mapHabitDoc(snap: QueryDocumentSnapshot<DocumentData>): Habit {
-  const data = snap.data({ serverTimestamps: 'estimate' });
-  const rawTarget = Number(data.target_per_week ?? 5);
+function mapHabitRow(row: Record<string, unknown>): Habit {
+  const rawTarget = Number(row.target_per_week ?? 5);
   const target = Number.isFinite(rawTarget)
     ? Math.min(7, Math.max(1, Math.round(rawTarget)))
     : 5;
   return {
-    id: snap.id,
-    user_id: String(data.user_id ?? ''),
-    title: String(data.title ?? ''),
-    category: typeof data.category === 'string' ? data.category : null,
+    id: String(row.id),
+    user_id: String(row.user_id ?? ''),
+    title: String(row.title ?? ''),
+    category: typeof row.category === 'string' ? row.category : null,
     target_per_week: target,
-    completed_dates: sanitizeCompletedDates(data.completed_dates),
-    created_at: toIsoString(data.created_at),
-    updated_at: toIsoString(data.updated_at),
+    completed_dates: sanitizeCompletedDates(row.completed_dates),
+    created_at: toIsoString(row.created_at),
+    updated_at: toIsoString(row.updated_at),
   };
 }
 
-function mapFocusSessionDoc(
-  snap: QueryDocumentSnapshot<DocumentData>
-): FocusSession {
-  const data = snap.data({ serverTimestamps: 'estimate' });
-  const rawMinutes = Number(data.minutes ?? 25);
+function mapFocusSessionRow(row: Record<string, unknown>): FocusSession {
+  const rawMinutes = Number(row.minutes ?? 25);
   const minutes = Number.isFinite(rawMinutes)
     ? Math.min(240, Math.max(1, Math.round(rawMinutes)))
     : 25;
   return {
-    id: snap.id,
-    user_id: String(data.user_id ?? ''),
-    task_id: typeof data.task_id === 'string' ? data.task_id : null,
-    label: String(data.label ?? 'Focus'),
+    id: String(row.id),
+    user_id: String(row.user_id ?? ''),
+    task_id: typeof row.task_id === 'string' ? row.task_id : null,
+    label: String(row.label ?? 'Focus'),
     minutes,
-    date: typeof data.date === 'string' ? data.date : new Date().toISOString().slice(0, 10),
-    created_at: toIsoString(data.created_at),
+    date:
+      typeof row.date === 'string'
+        ? row.date
+        : new Date().toISOString().slice(0, 10),
+    created_at: toIsoString(row.created_at),
   };
 }
 
-function mapNotificationDoc(
-  snap: QueryDocumentSnapshot<DocumentData>
-): AppNotification {
-  const data = snap.data({ serverTimestamps: 'estimate' });
+function mapNotificationRow(row: Record<string, unknown>): AppNotification {
   return {
-    id: snap.id,
-    user_id: String(data.user_id ?? ''),
-    task_id: typeof data.task_id === 'string' ? data.task_id : null,
-    type: (data.type as NotificationType) ?? 'info',
-    message: String(data.message ?? ''),
-    read: Boolean(data.read),
-    created_at: toIsoString(data.created_at),
+    id: String(row.id),
+    user_id: String(row.user_id ?? ''),
+    task_id: typeof row.task_id === 'string' ? row.task_id : null,
+    type: (row.type as NotificationType) ?? 'info',
+    message: String(row.message ?? ''),
+    read: Boolean(row.read),
+    created_at: toIsoString(row.created_at),
   };
 }
 
@@ -169,65 +132,108 @@ export function isNetworkError(err: unknown): boolean {
   if (err && typeof err === 'object' && 'message' in err) {
     const msg = String((err as { message: unknown }).message).toLowerCase();
     return (
-      msg.includes('client is offline') ||
-      msg.includes('unavailable') ||
+      msg.includes('failed to fetch') ||
       msg.includes('networkerror') ||
-      msg.includes('failed to fetch')
+      msg.includes('network request failed') ||
+      msg.includes('load failed')
     );
   }
   return false;
 }
 
-export async function getSessionUser(): Promise<AuthUser | null> {
-  await auth.authStateReady();
-  const user = auth.currentUser;
-  return user ? { id: user.uid, email: user.email ?? null } : null;
+export const LOCAL_WORKSPACE_ID = 'local_workspace';
+
+export function isRemoteUser(user: AuthUser | null): boolean {
+  return Boolean(user && !user.isLocal && isSupabaseConfigured());
+}
+
+async function getCurrentUserId(): Promise<string | null> {
+  if (!isSupabaseConfigured()) return null;
+  const supabase = getSupabase();
+  const { data } = await supabase.auth.getSession();
+  return data.session?.user?.id ?? null;
+}
+
+export async function ensureWorkspaceUser(): Promise<{
+  user: AuthUser;
+  warning?: string;
+}> {
+  if (!isSupabaseConfigured()) {
+    return { user: { id: LOCAL_WORKSPACE_ID, email: null, isLocal: true } };
+  }
+  const supabase = getSupabase();
+  const { data: sessionData, error: sessionErr } =
+    await supabase.auth.getSession();
+  if (sessionErr) {
+    return {
+      user: { id: LOCAL_WORKSPACE_ID, email: null, isLocal: true },
+      warning: sessionErr.message,
+    };
+  }
+  if (sessionData.session?.user) {
+    const u = sessionData.session.user;
+    return {
+      user: { id: u.id, email: u.email ?? null, isLocal: false },
+    };
+  }
+
+  const { data: anonData, error: anonErr } =
+    await supabase.auth.signInAnonymously();
+  if (anonErr || !anonData.user) {
+    return {
+      user: { id: LOCAL_WORKSPACE_ID, email: null, isLocal: true },
+      warning:
+        anonErr?.message ??
+        'Enable Anonymous Sign-Ins in Supabase Authentication Providers to sync without a login page.',
+    };
+  }
+
+  return {
+    user: {
+      id: anonData.user.id,
+      email: anonData.user.email ?? null,
+      isLocal: false,
+    },
+  };
 }
 
 export function subscribeAuthState(
   callback: (user: AuthUser | null) => void
 ): () => void {
-  return onAuthStateChanged(auth, (user) => {
-    callback(user ? { id: user.uid, email: user.email ?? null } : null);
+  if (!isSupabaseConfigured()) return () => {};
+  const supabase = getSupabase();
+  const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+    const user = session?.user;
+    callback(
+      user ? { id: user.id, email: user.email ?? null, isLocal: false } : null
+    );
   });
-}
-
-export async function signInWithGoogle(): Promise<AuthUser> {
-  const credential = await signInWithPopup(auth, googleAuthProvider);
-  const user = credential.user;
-  return { id: user.uid, email: user.email ?? null };
-}
-
-export async function signOutUser(): Promise<void> {
-  await signOut(auth);
+  return () => {
+    data.subscription.unsubscribe();
+  };
 }
 
 // Tasks
 export async function fetchTasks(): Promise<Task[]> {
-  const uid = auth.currentUser?.uid;
+  const uid = await getCurrentUserId();
   if (!uid) return [];
-  const path = 'tasks';
-  try {
-    const q = query(collection(db, path), where('user_id', '==', uid));
-    const snap = await getDocs(q);
-    return snap.docs
-      .map(mapTaskDoc)
-      .sort(
-        (a, b) =>
-          new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-      );
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
-  }
+  const supabase = getSupabase();
+  const { data, error } = await supabase
+    .from('tasks')
+    .select('*')
+    .eq('user_id', uid)
+    .order('created_at', { ascending: false });
+  if (error) throw new Error(error.message);
+  return (data ?? []).map((row) => mapTaskRow(row as Record<string, unknown>));
 }
 
 export async function insertTask(task: Task): Promise<Task> {
-  const path = `tasks/${task.id}`;
   const title = clampString(task.title, 240);
-  if (!title) {
-    throw new Error('Task title is required.');
-  }
+  if (!title) throw new Error('Task title is required.');
+
+  const supabase = getSupabase();
   const payload = {
+    id: task.id,
     user_id: task.user_id,
     title,
     description: clampNullableString(task.description, 2000),
@@ -238,38 +244,23 @@ export async function insertTask(task: Task): Promise<Task> {
     reminded_at: clampNullableString(task.reminded_at, 64),
     completed: Boolean(task.completed),
     completed_at: clampNullableString(task.completed_at, 64),
-    created_at: serverTimestamp(),
-    updated_at: serverTimestamp(),
   };
 
-  try {
-    await setDoc(doc(db, 'tasks', task.id), payload);
-    const nowIso = new Date().toISOString();
-    return {
-      ...task,
-      title: payload.title,
-      description: payload.description,
-      category: payload.category,
-      due_at: payload.due_at,
-      remind_at: payload.remind_at,
-      reminded_at: payload.reminded_at,
-      completed_at: payload.completed_at,
-      updated_at: nowIso,
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
-  }
+  const { data, error } = await supabase
+    .from('tasks')
+    .insert(payload)
+    .select()
+    .single();
+  if (error) throw new Error(error.message);
+  return mapTaskRow(data as Record<string, unknown>);
 }
 
 export async function patchTask(
   id: string,
   patch: TaskPatch,
-  currentTask?: Task
+  _currentTask?: Task
 ): Promise<Task> {
-  const path = `tasks/${id}`;
-  const sanitizedPatch: Record<string, unknown> = {
-    updated_at: serverTimestamp(),
-  };
+  const sanitizedPatch: Record<string, unknown> = {};
 
   if (patch.title !== undefined) {
     const title = clampString(patch.title, 240);
@@ -301,82 +292,63 @@ export async function patchTask(
     sanitizedPatch.completed_at = clampNullableString(patch.completed_at, 64);
   }
 
-  try {
-    await updateDoc(doc(db, 'tasks', id), sanitizedPatch);
-    const nowIso = new Date().toISOString();
-    return {
-      ...(currentTask as Task),
-      ...patch,
-      updated_at: nowIso,
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
+  const supabase = getSupabase();
+  const { data, error } = await supabase
+    .from('tasks')
+    .update(sanitizedPatch)
+    .eq('id', id)
+    .select()
+    .single();
+  if (error) throw new Error(error.message);
+  return mapTaskRow(data as Record<string, unknown>);
 }
 
 export async function removeTask(id: string): Promise<void> {
-  const path = `tasks/${id}`;
-  try {
-    await deleteDoc(doc(db, 'tasks', id));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
+  const supabase = getSupabase();
+  const { error } = await supabase.from('tasks').delete().eq('id', id);
+  if (error) throw new Error(error.message);
 }
 
 // Notes
 export async function fetchNotes(): Promise<Note[]> {
-  const uid = auth.currentUser?.uid;
+  const uid = await getCurrentUserId();
   if (!uid) return [];
-  const path = 'notes';
-  try {
-    const q = query(collection(db, path), where('user_id', '==', uid));
-    const snap = await getDocs(q);
-    return snap.docs
-      .map(mapNoteDoc)
-      .sort(
-        (a, b) =>
-          new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
-      );
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
-  }
+  const supabase = getSupabase();
+  const { data, error } = await supabase
+    .from('notes')
+    .select('*')
+    .eq('user_id', uid)
+    .order('updated_at', { ascending: false });
+  if (error) throw new Error(error.message);
+  return (data ?? []).map((row) => mapNoteRow(row as Record<string, unknown>));
 }
 
 export async function insertNote(note: Note): Promise<Note> {
-  const path = `notes/${note.id}`;
+  const supabase = getSupabase();
   const payload = {
+    id: note.id,
     user_id: note.user_id,
     task_id: clampNullableString(note.task_id, 128),
     title: note.title.slice(0, 200),
     body: note.body.slice(0, 10000),
     tape_color: note.tape_color,
-    created_at: serverTimestamp(),
-    updated_at: serverTimestamp(),
   };
 
-  try {
-    await setDoc(doc(db, 'notes', note.id), payload);
-    return {
-      ...note,
-      title: payload.title,
-      body: payload.body,
-      task_id: payload.task_id,
-      updated_at: new Date().toISOString(),
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
-  }
+  const { data, error } = await supabase
+    .from('notes')
+    .insert(payload)
+    .select()
+    .single();
+  if (error) throw new Error(error.message);
+  return mapNoteRow(data as Record<string, unknown>);
 }
 
 export async function patchNote(
   id: string,
   patch: NotePatch,
-  currentNote?: Note
+  _currentNote?: Note
 ): Promise<Note> {
-  const path = `notes/${id}`;
-  const sanitizedPatch: Record<string, unknown> = {
-    updated_at: serverTimestamp(),
-  };
+  const sanitizedPatch: Record<string, unknown> = {};
 
   if (patch.title !== undefined) {
     sanitizedPatch.title = patch.title.slice(0, 200);
@@ -391,88 +363,66 @@ export async function patchNote(
     sanitizedPatch.tape_color = patch.tape_color;
   }
 
-  try {
-    await updateDoc(doc(db, 'notes', id), sanitizedPatch);
-    return {
-      ...(currentNote as Note),
-      ...patch,
-      updated_at: new Date().toISOString(),
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
+  const supabase = getSupabase();
+  const { data, error } = await supabase
+    .from('notes')
+    .update(sanitizedPatch)
+    .eq('id', id)
+    .select()
+    .single();
+  if (error) throw new Error(error.message);
+  return mapNoteRow(data as Record<string, unknown>);
 }
 
 export async function removeNote(id: string): Promise<void> {
-  const path = `notes/${id}`;
-  try {
-    await deleteDoc(doc(db, 'notes', id));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
+  const supabase = getSupabase();
+  const { error } = await supabase.from('notes').delete().eq('id', id);
+  if (error) throw new Error(error.message);
 }
 
 // Habits
 export async function fetchHabits(): Promise<Habit[]> {
-  const uid = auth.currentUser?.uid;
+  const uid = await getCurrentUserId();
   if (!uid) return [];
-  const path = 'habits';
-  try {
-    const q = query(collection(db, path), where('user_id', '==', uid));
-    const snap = await getDocs(q);
-    return snap.docs
-      .map(mapHabitDoc)
-      .sort(
-        (a, b) =>
-          new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-      );
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
-  }
+  const supabase = getSupabase();
+  const { data, error } = await supabase
+    .from('habits')
+    .select('*')
+    .eq('user_id', uid)
+    .order('created_at', { ascending: true });
+  if (error) throw new Error(error.message);
+  return (data ?? []).map((row) => mapHabitRow(row as Record<string, unknown>));
 }
 
 export async function insertHabit(habit: Habit): Promise<Habit> {
-  const path = `habits/${habit.id}`;
   const title = clampString(habit.title, 120);
-  if (!title) {
-    throw new Error('Habit title is required.');
-  }
-  const target = Math.min(7, Math.max(1, Math.round(habit.target_per_week)));
-  const completedDates = sanitizeCompletedDates(habit.completed_dates);
+  if (!title) throw new Error('Habit title is required.');
+
+  const supabase = getSupabase();
   const payload = {
+    id: habit.id,
     user_id: habit.user_id,
     title,
     category: clampNullableString(habit.category, 64),
-    target_per_week: target,
-    completed_dates: completedDates,
-    created_at: serverTimestamp(),
-    updated_at: serverTimestamp(),
+    target_per_week: Math.min(7, Math.max(1, Math.round(habit.target_per_week))),
+    completed_dates: sanitizeCompletedDates(habit.completed_dates),
   };
 
-  try {
-    await setDoc(doc(db, 'habits', habit.id), payload);
-    return {
-      ...habit,
-      title: payload.title,
-      category: payload.category,
-      target_per_week: payload.target_per_week,
-      completed_dates: payload.completed_dates,
-      updated_at: new Date().toISOString(),
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
-  }
+  const { data, error } = await supabase
+    .from('habits')
+    .insert(payload)
+    .select()
+    .single();
+  if (error) throw new Error(error.message);
+  return mapHabitRow(data as Record<string, unknown>);
 }
 
 export async function patchHabit(
   id: string,
   patch: HabitPatch,
-  currentHabit?: Habit
+  _currentHabit?: Habit
 ): Promise<Habit> {
-  const path = `habits/${id}`;
-  const sanitizedPatch: Record<string, unknown> = {
-    updated_at: serverTimestamp(),
-  };
+  const sanitizedPatch: Record<string, unknown> = {};
 
   if (patch.title !== undefined) {
     const title = clampString(patch.title, 120);
@@ -492,148 +442,125 @@ export async function patchHabit(
     sanitizedPatch.completed_dates = sanitizeCompletedDates(patch.completed_dates);
   }
 
-  try {
-    await updateDoc(doc(db, 'habits', id), sanitizedPatch);
-    return {
-      ...(currentHabit as Habit),
-      ...patch,
-      updated_at: new Date().toISOString(),
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
+  const supabase = getSupabase();
+  const { data, error } = await supabase
+    .from('habits')
+    .update(sanitizedPatch)
+    .eq('id', id)
+    .select()
+    .single();
+  if (error) throw new Error(error.message);
+  return mapHabitRow(data as Record<string, unknown>);
 }
 
 export async function removeHabit(id: string): Promise<void> {
-  const path = `habits/${id}`;
-  try {
-    await deleteDoc(doc(db, 'habits', id));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
+  const supabase = getSupabase();
+  const { error } = await supabase.from('habits').delete().eq('id', id);
+  if (error) throw new Error(error.message);
 }
 
 // Focus Sessions
 export async function fetchFocusSessions(): Promise<FocusSession[]> {
-  const uid = auth.currentUser?.uid;
+  const uid = await getCurrentUserId();
   if (!uid) return [];
-  const path = 'focus_sessions';
-  try {
-    const q = query(collection(db, path), where('user_id', '==', uid));
-    const snap = await getDocs(q);
-    return snap.docs
-      .map(mapFocusSessionDoc)
-      .sort(
-        (a, b) =>
-          new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-      );
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
-  }
+  const supabase = getSupabase();
+  const { data, error } = await supabase
+    .from('focus_sessions')
+    .select('*')
+    .eq('user_id', uid)
+    .order('created_at', { ascending: false });
+  if (error) throw new Error(error.message);
+  return (data ?? []).map((row) =>
+    mapFocusSessionRow(row as Record<string, unknown>)
+  );
 }
 
 export async function insertFocusSession(
   session: FocusSession
 ): Promise<FocusSession> {
-  const path = `focus_sessions/${session.id}`;
   const label = clampString(session.label, 120) || 'Focus';
   const minutes = Math.min(240, Math.max(1, Math.round(session.minutes)));
   const date = /^\d{4}-\d{2}-\d{2}$/.test(session.date)
     ? session.date
     : new Date().toISOString().slice(0, 10);
 
+  const supabase = getSupabase();
   const payload = {
+    id: session.id,
     user_id: session.user_id,
     task_id: clampNullableString(session.task_id, 128),
     label,
     minutes,
     date,
-    created_at: serverTimestamp(),
   };
 
-  try {
-    await setDoc(doc(db, 'focus_sessions', session.id), payload);
-    return {
-      ...session,
-      label: payload.label,
-      minutes: payload.minutes,
-      date: payload.date,
-      task_id: payload.task_id,
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
-  }
+  const { data, error } = await supabase
+    .from('focus_sessions')
+    .insert(payload)
+    .select()
+    .single();
+  if (error) throw new Error(error.message);
+  return mapFocusSessionRow(data as Record<string, unknown>);
 }
 
 export async function removeFocusSession(id: string): Promise<void> {
-  const path = `focus_sessions/${id}`;
-  try {
-    await deleteDoc(doc(db, 'focus_sessions', id));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
+  const supabase = getSupabase();
+  const { error } = await supabase.from('focus_sessions').delete().eq('id', id);
+  if (error) throw new Error(error.message);
 }
 
 // Notifications
 export async function fetchNotifications(): Promise<AppNotification[]> {
-  const uid = auth.currentUser?.uid;
+  const uid = await getCurrentUserId();
   if (!uid) return [];
-  const path = 'notifications';
-  try {
-    const q = query(collection(db, path), where('user_id', '==', uid));
-    const snap = await getDocs(q);
-    return snap.docs
-      .map(mapNotificationDoc)
-      .sort(
-        (a, b) =>
-          new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-      )
-      .slice(0, 50);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
-  }
+  const supabase = getSupabase();
+  const { data, error } = await supabase
+    .from('notifications')
+    .select('*')
+    .eq('user_id', uid)
+    .order('created_at', { ascending: false })
+    .limit(50);
+  if (error) throw new Error(error.message);
+  return (data ?? []).map((row) =>
+    mapNotificationRow(row as Record<string, unknown>)
+  );
 }
 
 export async function insertNotification(
   notification: AppNotification
 ): Promise<AppNotification> {
-  const path = `notifications/${notification.id}`;
-  const message = clampString(notification.message, 400);
+  const supabase = getSupabase();
   const payload = {
+    id: notification.id,
     user_id: notification.user_id,
     task_id: clampNullableString(notification.task_id, 128),
     type: notification.type,
-    message,
+    message: clampString(notification.message, 400),
     read: Boolean(notification.read),
-    created_at: serverTimestamp(),
   };
 
-  try {
-    await setDoc(doc(db, 'notifications', notification.id), payload);
-    return {
-      ...notification,
-      message,
-      task_id: payload.task_id,
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
-  }
+  const { data, error } = await supabase
+    .from('notifications')
+    .insert(payload)
+    .select()
+    .single();
+  if (error) throw new Error(error.message);
+  return mapNotificationRow(data as Record<string, unknown>);
 }
 
 export async function markNotificationReadRemote(
   id: string,
-  current?: AppNotification
+  _current?: AppNotification
 ): Promise<AppNotification> {
-  const path = `notifications/${id}`;
-  try {
-    await updateDoc(doc(db, 'notifications', id), { read: true });
-    return {
-      ...(current as AppNotification),
-      read: true,
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
+  const supabase = getSupabase();
+  const { data, error } = await supabase
+    .from('notifications')
+    .update({ read: true })
+    .eq('id', id)
+    .select()
+    .single();
+  if (error) throw new Error(error.message);
+  return mapNotificationRow(data as Record<string, unknown>);
 }
 
 export async function markAllNotificationsReadRemote(
@@ -641,23 +568,16 @@ export async function markAllNotificationsReadRemote(
   unreadIds: string[]
 ): Promise<void> {
   if (unreadIds.length === 0) return;
-  const path = `notifications`;
-  try {
-    const batch = writeBatch(db);
-    for (const id of unreadIds) {
-      batch.update(doc(db, 'notifications', id), { read: true });
-    }
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(
-      error,
-      OperationType.WRITE,
-      `${path} (user=${userId})`
-    );
-  }
+  const supabase = getSupabase();
+  const { error } = await supabase
+    .from('notifications')
+    .update({ read: true })
+    .eq('user_id', userId)
+    .in('id', unreadIds);
+  if (error) throw new Error(error.message);
 }
 
-// Realtime Firestore onSnapshot subscriptions
+// Realtime Supabase postgres_changes subscriptions
 export function subscribeBoardRealtime(
   userId: string,
   handlers: {
@@ -668,131 +588,132 @@ export function subscribeBoardRealtime(
     onNotification: (change: RealtimeChange<AppNotification>) => void;
   }
 ): () => void {
-  const unsubTasks = onSnapshot(
-    query(collection(db, 'tasks'), where('user_id', '==', userId)),
-    (snapshot) => {
-      for (const change of snapshot.docChanges()) {
-        if (change.type === 'removed') {
-          handlers.onTask({
-            eventType: 'DELETE',
-            newRecord: null,
-            oldId: change.doc.id,
-          });
-        } else {
-          handlers.onTask({
-            eventType: change.type === 'added' ? 'INSERT' : 'UPDATE',
-            newRecord: mapTaskDoc(change.doc),
-            oldId: null,
-          });
-        }
-      }
-    },
-    (error) => {
-      handleFirestoreError(error, OperationType.LIST, 'tasks');
-    }
-  );
+  if (!isSupabaseConfigured()) return () => {};
+  const supabase = getSupabase();
 
-  const unsubNotes = onSnapshot(
-    query(collection(db, 'notes'), where('user_id', '==', userId)),
-    (snapshot) => {
-      for (const change of snapshot.docChanges()) {
-        if (change.type === 'removed') {
-          handlers.onNote({
-            eventType: 'DELETE',
-            newRecord: null,
-            oldId: change.doc.id,
-          });
-        } else {
-          handlers.onNote({
-            eventType: change.type === 'added' ? 'INSERT' : 'UPDATE',
-            newRecord: mapNoteDoc(change.doc),
-            oldId: null,
-          });
-        }
-      }
+  const handlePayload = <T>(
+    payload: {
+      eventType: 'INSERT' | 'UPDATE' | 'DELETE';
+      new: Record<string, unknown>;
+      old: Record<string, unknown>;
     },
-    (error) => {
-      handleFirestoreError(error, OperationType.LIST, 'notes');
+    mapper: (row: Record<string, unknown>) => T,
+    cb: (change: RealtimeChange<T>) => void
+  ) => {
+    if (payload.eventType === 'DELETE') {
+      const oldId = payload.old?.id ? String(payload.old.id) : null;
+      cb({ eventType: 'DELETE', newRecord: null, oldId });
+      return;
     }
-  );
+    if (payload.new && Object.keys(payload.new).length > 0) {
+      cb({
+        eventType: payload.eventType,
+        newRecord: mapper(payload.new),
+        oldId: null,
+      });
+    }
+  };
 
-  const unsubHabits = onSnapshot(
-    query(collection(db, 'habits'), where('user_id', '==', userId)),
-    (snapshot) => {
-      for (const change of snapshot.docChanges()) {
-        if (change.type === 'removed') {
-          handlers.onHabit({
-            eventType: 'DELETE',
-            newRecord: null,
-            oldId: change.doc.id,
-          });
-        } else {
-          handlers.onHabit({
-            eventType: change.type === 'added' ? 'INSERT' : 'UPDATE',
-            newRecord: mapHabitDoc(change.doc),
-            oldId: null,
-          });
-        }
-      }
-    },
-    (error) => {
-      handleFirestoreError(error, OperationType.LIST, 'habits');
-    }
-  );
-
-  const unsubFocus = onSnapshot(
-    query(collection(db, 'focus_sessions'), where('user_id', '==', userId)),
-    (snapshot) => {
-      for (const change of snapshot.docChanges()) {
-        if (change.type === 'removed') {
-          handlers.onFocusSession({
-            eventType: 'DELETE',
-            newRecord: null,
-            oldId: change.doc.id,
-          });
-        } else {
-          handlers.onFocusSession({
-            eventType: change.type === 'added' ? 'INSERT' : 'UPDATE',
-            newRecord: mapFocusSessionDoc(change.doc),
-            oldId: null,
-          });
-        }
-      }
-    },
-    (error) => {
-      handleFirestoreError(error, OperationType.LIST, 'focus_sessions');
-    }
-  );
-
-  const unsubNotifications = onSnapshot(
-    query(collection(db, 'notifications'), where('user_id', '==', userId)),
-    (snapshot) => {
-      for (const change of snapshot.docChanges()) {
-        if (change.type === 'removed') {
-          handlers.onNotification({
-            eventType: 'DELETE',
-            newRecord: null,
-            oldId: change.doc.id,
-          });
-        } else {
-          handlers.onNotification({
-            eventType: change.type === 'added' ? 'INSERT' : 'UPDATE',
-            newRecord: mapNotificationDoc(change.doc),
-            oldId: null,
-          });
-        }
-      }
-    },
-    (error) => {
-      handleFirestoreError(error, OperationType.LIST, 'notifications');
-    }
-  );
+  const channel = supabase
+    .channel(`kanso-board-${userId}`)
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'tasks',
+        filter: `user_id=eq.${userId}`,
+      },
+      (payload) =>
+        handlePayload(
+          payload as unknown as {
+            eventType: 'INSERT' | 'UPDATE' | 'DELETE';
+            new: Record<string, unknown>;
+            old: Record<string, unknown>;
+          },
+          mapTaskRow,
+          handlers.onTask
+        )
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'notes',
+        filter: `user_id=eq.${userId}`,
+      },
+      (payload) =>
+        handlePayload(
+          payload as unknown as {
+            eventType: 'INSERT' | 'UPDATE' | 'DELETE';
+            new: Record<string, unknown>;
+            old: Record<string, unknown>;
+          },
+          mapNoteRow,
+          handlers.onNote
+        )
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'habits',
+        filter: `user_id=eq.${userId}`,
+      },
+      (payload) =>
+        handlePayload(
+          payload as unknown as {
+            eventType: 'INSERT' | 'UPDATE' | 'DELETE';
+            new: Record<string, unknown>;
+            old: Record<string, unknown>;
+          },
+          mapHabitRow,
+          handlers.onHabit
+        )
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'focus_sessions',
+        filter: `user_id=eq.${userId}`,
+      },
+      (payload) =>
+        handlePayload(
+          payload as unknown as {
+            eventType: 'INSERT' | 'UPDATE' | 'DELETE';
+            new: Record<string, unknown>;
+            old: Record<string, unknown>;
+          },
+          mapFocusSessionRow,
+          handlers.onFocusSession
+        )
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'notifications',
+        filter: `user_id=eq.${userId}`,
+      },
+      (payload) =>
+        handlePayload(
+          payload as unknown as {
+            eventType: 'INSERT' | 'UPDATE' | 'DELETE';
+            new: Record<string, unknown>;
+            old: Record<string, unknown>;
+          },
+          mapNotificationRow,
+          handlers.onNotification
+        )
+    )
+    .subscribe();
 
   return () => {
-    unsubTasks();
-    unsubNotes();
-    unsubHabits();
-    unsubFocus();
-    unsubNotifications();
+    void supabase.removeChannel(channel);
   };
 }

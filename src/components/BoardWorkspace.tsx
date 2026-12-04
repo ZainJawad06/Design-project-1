@@ -4,8 +4,8 @@ import {
   Activity,
   ArrowUpDown,
   Calendar as CalendarIcon,
+  Database,
   LayoutGrid,
-  LogOut,
   Plus,
   RefreshCw,
   Search,
@@ -14,11 +14,12 @@ import {
   X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { signOutUser } from '../lib/api';
+import { isEnvSupabaseConfigured, isSupabaseConfigured } from '../lib/supabase';
 import { useStore } from '../store/useStore';
 import type { BoardView, Priority, TaskFilter, TaskInput, TaskSort } from '../types';
 import { CalendarView } from './CalendarView';
 import { CatCompanion } from './CatCompanion';
+import { ConnectSupabaseModal } from './ConnectSupabaseScreen';
 import { NoteCard } from './NoteCard';
 import { NotificationBell } from './NotificationBell';
 import { TaskCard } from './TaskCard';
@@ -63,8 +64,6 @@ export function BoardWorkspace() {
   const scheduleDeleteTask = useStore((s) => s.scheduleDeleteTask);
   const createNote = useStore((s) => s.createNote);
   const flushMutationQueue = useStore((s) => s.flushMutationQueue);
-  const resetForLogout = useStore((s) => s.resetForLogout);
-  const addToast = useStore((s) => s.addToast);
 
   const [view, setView] = useState<BoardView>('board');
   const [filter, setFilter] = useState<TaskFilter>('all');
@@ -75,7 +74,10 @@ export function BoardWorkspace() {
   const [quickError, setQuickError] = useState<string | null>(null);
   const [taskModalOpen, setTaskModalOpen] = useState(false);
   const [modalDefaultDueDate, setModalDefaultDueDate] = useState<string | null>(null);
-  const [signingOut, setSigningOut] = useState(false);
+  const [supabaseModalOpen, setSupabaseModalOpen] = useState(false);
+  const [supabaseConnected, setSupabaseConnected] = useState(() =>
+    isSupabaseConfigured()
+  );
 
   const allTasks = useMemo(() => Object.values(tasksMap), [tasksMap]);
   const allNotes = useMemo(
@@ -201,20 +203,6 @@ export function BoardWorkspace() {
     setTaskModalOpen(true);
   };
 
-  const handleSignOut = async () => {
-    setSigningOut(true);
-    try {
-      await signOutUser();
-      resetForLogout();
-    } catch (err) {
-      addToast('error', 'Failed to sign out', {
-        detail: err instanceof Error ? err.message : undefined,
-      });
-    } finally {
-      setSigningOut(false);
-    }
-  };
-
   return (
     <div className="min-h-screen bg-[#F6F4EE] text-[#111111] px-3 py-6 sm:px-6 sm:py-10">
       <div className="mx-auto max-w-6xl">
@@ -228,7 +216,11 @@ export function BoardWorkspace() {
               CONCEPT DESIGN · TASKS, CALENDAR &amp; TRACKER
             </p>
             <p className="mt-3 text-xs text-[#777777]">
-              Signed in as <span className="text-[#111111]">{user?.email ?? 'member'}</span>
+              <span>
+                {user?.isLocal
+                  ? 'Saved locally in browser'
+                  : 'Synced to Supabase'}
+              </span>
               <span aria-hidden="true"> · </span>
               <span>Reminders trigger while this tab is open.</span>
             </p>
@@ -257,15 +249,18 @@ export function BoardWorkspace() {
 
               <NotificationBell />
 
-              <button
-                type="button"
-                onClick={() => void handleSignOut()}
-                disabled={signingOut}
-                className="inline-flex items-center gap-1.5 border border-[#333333] bg-[#F6F4EE] px-3 py-1.5 font-mono-label text-[11px] uppercase tracking-[0.12em] text-[#111111] transition-colors hover:bg-[#E6E1D7] disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                <span>{signingOut ? 'Signing out...' : 'Sign Out'}</span>
-              </button>
+              {!isEnvSupabaseConfigured() ? (
+                <button
+                  type="button"
+                  onClick={() => setSupabaseModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 border border-[#333333] bg-[#F6F4EE] px-3 py-1.5 font-mono-label text-[11px] uppercase tracking-[0.12em] text-[#111111] transition-colors hover:bg-[#E6E1D7] cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Database className="h-3.5 w-3.5" />
+                  <span>
+                    {supabaseConnected ? 'Supabase' : 'Connect Supabase'}
+                  </span>
+                </button>
+              ) : null}
             </div>
           </div>
         </header>
@@ -664,6 +659,12 @@ export function BoardWorkspace() {
         onSubmit={handleCreateFromModal}
         initialCategories={categories}
         defaultDueDate={modalDefaultDueDate}
+      />
+
+      <ConnectSupabaseModal
+        open={supabaseModalOpen}
+        onClose={() => setSupabaseModalOpen(false)}
+        onConnected={() => setSupabaseConnected(isSupabaseConfigured())}
       />
     </div>
   );

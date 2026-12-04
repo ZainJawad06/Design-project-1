@@ -222,7 +222,7 @@ export const useStore = create<StoreState>((set, get) => {
 
     setOnline: (online) => {
       set({ isOnline: online });
-      if (online && get().pendingMutations.length > 0 && get().user) {
+      if (online && get().pendingMutations.length > 0 && api.isRemoteUser(get().user)) {
         void get().flushMutationQueue();
       }
     },
@@ -272,6 +272,11 @@ export const useStore = create<StoreState>((set, get) => {
         set({ loading: true, error: null });
       }
 
+      if (!api.isRemoteUser(get().user)) {
+        set({ loading: false, error: null });
+        return;
+      }
+
       try {
         const [tasks, notes, habits, focusSessions, notifications] =
           await Promise.all([
@@ -302,7 +307,7 @@ export const useStore = create<StoreState>((set, get) => {
         const msg = getErrorMessage(err);
         set({ loading: false, error: msg });
         if (!api.isNetworkError(err)) {
-          get().addToast('error', 'Failed to sync with Firestore', { detail: msg });
+          get().addToast('error', 'Failed to sync with Supabase', { detail: msg });
         }
       }
     },
@@ -365,6 +370,16 @@ export const useStore = create<StoreState>((set, get) => {
       }));
       persistCache();
 
+      if (!api.isRemoteUser(user)) {
+        set((s) => {
+          const nextInFlight = { ...s.inFlightTaskIds };
+          delete nextInFlight[id];
+          return { syncing: false, inFlightTaskIds: nextInFlight };
+        });
+        get().addToast('success', 'Task added', { detail: optimisticTask.title });
+        return optimisticTask;
+      }
+
       if (!get().isOnline) {
         enqueueMutation({ id: crypto.randomUUID(), entity: 'task', action: 'insert', record: optimisticTask });
         set({ syncing: false });
@@ -425,6 +440,18 @@ export const useStore = create<StoreState>((set, get) => {
         inFlightTaskIds: { ...s.inFlightTaskIds, [id]: (s.inFlightTaskIds[id] ?? 0) + 1 },
       }));
       persistCache();
+
+      if (!api.isRemoteUser(get().user)) {
+        set((s) => {
+          const nextInFlight = { ...s.inFlightTaskIds };
+          delete nextInFlight[id];
+          return { syncing: false, inFlightTaskIds: nextInFlight };
+        });
+        if (!options?.silent) {
+          get().addToast('success', 'Task updated', { detail: optimistic.title });
+        }
+        return true;
+      }
 
       if (!get().isOnline) {
         enqueueMutation({ id: crypto.randomUUID(), entity: 'task', action: 'update', recordId: id, patch });
@@ -548,6 +575,12 @@ export const useStore = create<StoreState>((set, get) => {
         };
       });
 
+      if (!api.isRemoteUser(get().user)) {
+        set({ syncing: false });
+        persistCache();
+        return;
+      }
+
       if (!get().isOnline) {
         enqueueMutation({ id: crypto.randomUUID(), entity: 'task', action: 'delete', recordId: id });
         set({ syncing: false });
@@ -597,6 +630,18 @@ export const useStore = create<StoreState>((set, get) => {
         inFlightNoteIds: { ...s.inFlightNoteIds, [id]: (s.inFlightNoteIds[id] ?? 0) + 1 },
       }));
       persistCache();
+
+      if (!api.isRemoteUser(user)) {
+        set((s) => {
+          const nextInFlight = { ...s.inFlightNoteIds };
+          delete nextInFlight[id];
+          return {
+            noteSaveStatus: { ...s.noteSaveStatus, [id]: 'saved' },
+            inFlightNoteIds: nextInFlight,
+          };
+        });
+        return optimisticNote;
+      }
 
       if (!get().isOnline) {
         enqueueMutation({ id: crypto.randomUUID(), entity: 'note', action: 'insert', record: optimisticNote });
@@ -690,6 +735,19 @@ export const useStore = create<StoreState>((set, get) => {
       }));
       persistCache();
 
+      if (!api.isRemoteUser(get().user)) {
+        set((s) => {
+          const nextInFlight = { ...s.inFlightNoteIds };
+          delete nextInFlight[id];
+          return {
+            syncing: false,
+            noteSaveStatus: { ...s.noteSaveStatus, [id]: 'saved' },
+            inFlightNoteIds: nextInFlight,
+          };
+        });
+        return true;
+      }
+
       if (!get().isOnline) {
         enqueueMutation({ id: crypto.randomUUID(), entity: 'note', action: 'update', recordId: id, patch });
         set((s) => ({
@@ -773,6 +831,12 @@ export const useStore = create<StoreState>((set, get) => {
       });
       persistCache();
 
+      if (!api.isRemoteUser(get().user)) {
+        set({ syncing: false });
+        get().addToast('info', 'Note deleted');
+        return;
+      }
+
       if (!get().isOnline) {
         enqueueMutation({ id: crypto.randomUUID(), entity: 'note', action: 'delete', recordId: id });
         set({ syncing: false });
@@ -820,6 +884,12 @@ export const useStore = create<StoreState>((set, get) => {
       }));
       persistCache();
 
+      if (!api.isRemoteUser(user)) {
+        set({ syncing: false });
+        get().addToast('success', 'Tracker habit added', { detail: optimisticHabit.title });
+        return optimisticHabit;
+      }
+
       if (!get().isOnline) {
         enqueueMutation({ id: crypto.randomUUID(), entity: 'habit', action: 'insert', record: optimisticHabit });
         set({ syncing: false });
@@ -859,6 +929,11 @@ export const useStore = create<StoreState>((set, get) => {
         syncing: true,
       }));
       persistCache();
+
+      if (!api.isRemoteUser(get().user)) {
+        set({ syncing: false });
+        return true;
+      }
 
       if (!get().isOnline) {
         enqueueMutation({ id: crypto.randomUUID(), entity: 'habit', action: 'update', recordId: id, patch });
@@ -910,6 +985,12 @@ export const useStore = create<StoreState>((set, get) => {
       });
       persistCache();
 
+      if (!api.isRemoteUser(get().user)) {
+        set({ syncing: false });
+        get().addToast('info', 'Habit removed', { detail: current.title });
+        return;
+      }
+
       if (!get().isOnline) {
         enqueueMutation({ id: crypto.randomUUID(), entity: 'habit', action: 'delete', recordId: id });
         set({ syncing: false });
@@ -954,6 +1035,14 @@ export const useStore = create<StoreState>((set, get) => {
         syncing: true,
       }));
       persistCache();
+
+      if (!api.isRemoteUser(user)) {
+        set({ syncing: false });
+        get().addToast('success', `Logged ${session.minutes}m focus`, {
+          detail: session.label,
+        });
+        return session;
+      }
 
       if (!get().isOnline) {
         enqueueMutation({ id: crypto.randomUUID(), entity: 'focusSession', action: 'insert', record: session });
@@ -1000,6 +1089,11 @@ export const useStore = create<StoreState>((set, get) => {
       });
       persistCache();
 
+      if (!api.isRemoteUser(get().user)) {
+        set({ syncing: false });
+        return;
+      }
+
       if (!get().isOnline) {
         enqueueMutation({ id: crypto.randomUUID(), entity: 'focusSession', action: 'delete', recordId: id });
         set({ syncing: false });
@@ -1042,6 +1136,10 @@ export const useStore = create<StoreState>((set, get) => {
       }));
       persistCache();
 
+      if (!api.isRemoteUser(user)) {
+        return;
+      }
+
       if (!get().isOnline) {
         enqueueMutation({ id: crypto.randomUUID(), entity: 'notification', action: 'insert', record });
         return;
@@ -1073,6 +1171,10 @@ export const useStore = create<StoreState>((set, get) => {
         },
       }));
       persistCache();
+
+      if (!api.isRemoteUser(get().user)) {
+        return;
+      }
 
       if (!get().isOnline) {
         enqueueMutation({ id: crypto.randomUUID(), entity: 'notification', action: 'markRead', recordId: id });
@@ -1107,6 +1209,8 @@ export const useStore = create<StoreState>((set, get) => {
       }
       set({ notifications: next });
       persistCache();
+
+      if (!api.isRemoteUser(user)) return;
 
       const unreadIds = Object.values(prev)
         .filter((n) => !n.read)
@@ -1265,7 +1369,7 @@ export const useStore = create<StoreState>((set, get) => {
 
     flushMutationQueue: async () => {
       const queue = [...get().pendingMutations];
-      if (queue.length === 0 || !get().user) return;
+      if (queue.length === 0 || !api.isRemoteUser(get().user)) return;
 
       set({ syncing: true });
       const remaining: QueuedMutation[] = [];
